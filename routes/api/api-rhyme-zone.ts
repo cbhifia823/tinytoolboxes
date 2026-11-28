@@ -26,16 +26,17 @@ function normalizeMode(input: string | null): Mode {
   return "rhymes";
 }
 
-export default async (c: Context) => {
-  const word = normalizeWord(c.req.query("word"));
-  const mode = normalizeMode(c.req.query("mode"));
+// Shared with functions/api/rhyme-zone.ts (Cloudflare Pages), so both hosts answer the same way.
+export async function lookupWords(rawWord: string | null, rawMode: string | null): Promise<{ status: number; body: unknown }> {
+  const word = normalizeWord(rawWord);
+  const mode = normalizeMode(rawMode);
 
   if (!word) {
-    return c.json({ error: "Missing word" }, 400);
+    return { status: 400, body: { error: "Missing word" } };
   }
 
   if (word.length > 60) {
-    return c.json({ error: "Word is too long" }, 400);
+    return { status: 400, body: { error: "Word is too long" } };
   }
 
   const url = new URL("https://api.datamuse.com/words");
@@ -43,14 +44,19 @@ export default async (c: Context) => {
   url.searchParams.set("md", "p");
   url.searchParams.set("max", "30");
 
-  const response = await fetch(url, {
-    headers: {
-      Accept: "application/json",
-    },
-  });
+  let response: Response;
+  try {
+    response = await fetch(url, {
+      headers: {
+        Accept: "application/json",
+      },
+    });
+  } catch {
+    return { status: 502, body: { error: "Failed to fetch word data" } };
+  }
 
   if (!response.ok) {
-    return c.json({ error: "Failed to fetch word data" }, 502);
+    return { status: 502, body: { error: "Failed to fetch word data" } };
   }
 
   const items = (await response.json()) as DatamuseWord[];
@@ -62,10 +68,18 @@ export default async (c: Context) => {
     partOfSpeech: item.tags?.find((tag) => ["n", "v", "adj", "adv", "pron", "prep", "conj", "det", "p", "u"].includes(tag)) ?? null,
   }));
 
-  return c.json({
-    query: word,
-    mode,
-    count: results.length,
-    results,
-  });
+  return {
+    status: 200,
+    body: {
+      query: word,
+      mode,
+      count: results.length,
+      results,
+    },
+  };
+}
+
+export default async (c: Context) => {
+  const { status, body } = await lookupWords(c.req.query("word") ?? null, c.req.query("mode") ?? null);
+  return c.json(body, status as 200);
 };
